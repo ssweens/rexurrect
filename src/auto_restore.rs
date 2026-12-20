@@ -9,8 +9,8 @@
 //! The background run waits for the server to be ready, then restores into
 //! it unless rexurrect already has: once per server instance, so a config
 //! reload restores nothing. At the server's start (init.lua's first run in
-//! it), it replaces the sessions Rex carried over (ADR-0008). If that
-//! created sessions, it then closes the app session (see [`app_session`]).
+//! it), it keeps the sessions Rex carried over, including the programs Rex
+//! resumed. If it created sessions, it then closes the app session (see [`app_session`]).
 //! It logs the outcome either way, since nobody sees its output.
 //!
 //! It never relies on `REX_SERVER` to reach the server: init.lua runs with
@@ -176,11 +176,10 @@ fn restore_when_ready(pid: u32) -> Result<ExitCode> {
     // Read again under the lock: the instance to restore into is whichever
     // the server is running once it's this run's turn.
     let server = ready.rex.server_status()?;
-    // Sessions live at the server's start are Rex's copies of the saved
-    // ones (ADR-0008): replaced. A config reload runs init.lua again in a
-    // server the user may have been working in: nothing is replaced then.
+    // At startup, defer to Rex's native restore for carried-over sessions.
+    // A config reload still skips live sessions without claiming to have restored them.
     let options = RestoreOptions {
-        force: server.config.generation == 1,
+        preserve_carried_over: server.config.generation == 1,
         ..RestoreOptions::default()
     };
     let restored = restore::restore_unrestored_instance(
@@ -189,9 +188,9 @@ fn restore_when_ready(pid: u32) -> Result<ExitCode> {
     // The instance is recorded as restored by now. A save or restore that
     // starts while this run looks for the app session needn't wait for it.
     drop(lock);
-    let created = restored
-        .as_ref()
-        .is_some_and(RestoreReport::created_a_session);
+    let watch_for_app_session = restored.as_ref().is_some_and(|report: &RestoreReport| {
+        report.created_a_session() && !report.preserved_a_session()
+    });
     let (mut outcome, mut status) = match restored {
         None => (
             "already restored into; nothing to do".to_string(),
@@ -203,7 +202,7 @@ fn restore_when_ready(pid: u32) -> Result<ExitCode> {
             (String::from_utf8_lossy(&printed).into_owned(), status)
         }
     };
-    if created {
+    if watch_for_app_session {
         match app_session::close_app_session(&ready.rex, &state, &server, &config) {
             Watched::Closed(session) => outcome.push_str(&format!("\nclosed {session}")),
             Watched::NoneFound => {}

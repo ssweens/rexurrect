@@ -1,8 +1,8 @@
 //! Sessions Rex carried over (ADR-0008): Rex builds with API revision 9
 //! bring a server's sessions back by themselves when it starts, keeping
 //! their session and block IDs but not their scrollback or programs.
-//! rexurrect replaces them: auto-restore at server start, `restore --force`
-//! on request. A plain restore skips them without counting the server
+//! Auto-restore keeps them; `restore --force` still replaces on request.
+//! A plain restore skips them without counting the server
 //! instance as restored, and save backs off.
 //!
 //! The throwaway servers' Rex doesn't carry sessions over, so a stub
@@ -319,7 +319,7 @@ fn auto_restore(env: &TestEnv, server: &Server) -> String {
 }
 
 #[test]
-fn auto_restore_at_server_start_replaces_carried_over_sessions() {
+fn auto_restore_at_server_start_preserves_carried_over_sessions() {
     let env = TestEnv::new();
     env.write_config("app_session_watch = 1\n");
     let stub = RexStub::new(&env);
@@ -331,14 +331,66 @@ fn auto_restore_at_server_start_replaces_carried_over_sessions() {
     let entry = auto_restore(&env, &server);
 
     assert!(
-        entry.contains("restore: 0 created, 2 replaced, 0 skipped, 0 failed"),
+        entry.contains("restore: 0 created, 0 replaced, 2 skipped, 0 failed"),
+        "{entry}"
+    );
+    assert!(
+        entry.contains(&format!("preserved zz-a  {}", a.id)),
+        "{entry}"
+    );
+    assert!(
+        entry.contains(&format!("preserved zz-b  {}", b.id)),
         "{entry}"
     );
     assert_eq!(server.sorted_labels(), ["zz-a", "zz-b"]);
-    assert_ne!(server.the_session_labelled("zz-a"), a.id);
-    assert_ne!(server.the_session_labelled("zz-b"), b.id);
-    assert_scrollback_came_back(&server, "zz-a");
+    assert_eq!(server.the_session_labelled("zz-a"), a.id);
+    assert_eq!(server.the_session_labelled("zz-b"), b.id);
     assert_instance_restored(&env, &server, &stub);
+}
+
+#[test]
+fn zsh_replays_the_last_snapshot_in_the_original_block_without_running_the_last_command() {
+    let env = TestEnv::with_recorder();
+    let hook = printed_hook(&env);
+    let start = || {
+        env.server()
+            .init_lua(&hook)
+            .env("REXURRECT_BIN", common::rexurrect::bin())
+    };
+    let server = start().start();
+    let fixture = server.create_session("zz-replay", &[window(shell(env.mkdir("replay")))]);
+    server.wait_for_pwds(&fixture);
+    let block = fixture.block_ids()[0];
+    server.run(&fixture.id, block, "echo zz-saved-output");
+    server.wait_for_capture(&fixture.id, block, "saved output", |c| {
+        c.lines().any(|line| line == "zz-saved-output")
+    });
+    server.wait_for_empty_prompt(&fixture.id, block);
+    env.save(&server);
+    server.run(&fixture.id, block, "echo zz-unsaved-output");
+    server.wait_for_capture(&fixture.id, block, "unsaved output", |c| {
+        c.lines().any(|line| line == "zz-unsaved-output")
+    });
+
+    let dir = server.dir().to_path_buf();
+    drop(server);
+    let restarted = start().reuse_dir(&dir).start();
+
+    assert_eq!(
+        restarted.session_ids_labelled("zz-replay"),
+        [fixture.id.as_str()]
+    );
+    assert_eq!(restarted.block_ids(&fixture.id), [block]);
+    restarted.wait_for_typed(&fixture.id, block, "echo zz-saved-output");
+    let capture = restarted.capture(&fixture.id, block);
+    assert_eq!(
+        capture
+            .lines()
+            .filter(|line| *line == "zz-saved-output")
+            .count(),
+        1
+    );
+    assert!(!capture.contains("zz-unsaved-output"), "{capture}");
 }
 
 /// A `rex config reload` runs init.lua again, in a server the user may

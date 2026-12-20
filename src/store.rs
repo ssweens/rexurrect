@@ -12,6 +12,7 @@ use crate::error::{Context, Error, Result};
 use crate::retention::Retention;
 use crate::snapshot::Snapshot;
 use crate::state::{self, StateDir};
+use crate::timestamp::Timestamp;
 
 const SNAPSHOTS_DIR: &str = "snapshots";
 const LATEST: &str = "latest.json";
@@ -66,6 +67,26 @@ impl SnapshotStore {
                 ))
             })?;
         Ok(self.read(id)?.map(|snapshot| (id.to_string(), snapshot)))
+    }
+
+    /// Latest snapshot from before this server instance, even if an
+    /// autosave has since moved latest.json.
+    pub fn before(&self, started_at: Timestamp) -> Result<Option<Snapshot>> {
+        let Some((_, latest)) = self.read_latest()? else {
+            return Ok(None);
+        };
+        if latest.taken_at < started_at {
+            return Ok(Some(latest));
+        }
+        let cutoff = started_at.compact();
+        for id in self.list()?.into_iter().filter(|id| id < &cutoff) {
+            if let Some(snapshot) = self.read(&id)?
+                && snapshot.taken_at < started_at
+            {
+                return Ok(Some(snapshot));
+            }
+        }
+        Ok(None)
     }
 
     /// Every snapshot's identifier, newest first.

@@ -370,6 +370,30 @@ impl Rex {
         Ok(view)
     }
 
+    /// Find the current session label by a full block ID, even after it moved.
+    pub fn session_label_for_block(&self, block_id: &str) -> Result<Option<String>, RexError> {
+        #[derive(serde::Deserialize)]
+        struct Resolution {
+            target: Option<SessionSummary>,
+        }
+
+        #[derive(serde::Deserialize)]
+        struct Resolutions {
+            results: Vec<Resolution>,
+        }
+
+        let response: Resolutions = self.call(
+            "target.resolve",
+            &json!({ "queries": [block_id], "kinds": ["session"] }),
+        )?;
+        Ok(response
+            .results
+            .into_iter()
+            .next()
+            .and_then(|r| r.target)
+            .map(|s| s.label))
+    }
+
     pub fn create_session(&self, request: &CreateSession) -> Result<CreatedSession, RexError> {
         self.call("session.create", request)
     }
@@ -410,6 +434,35 @@ impl Rex {
         block_id: &str,
     ) -> Result<TerminalProcess, RexError> {
         self.block_method(session_id, block_id, "process", json!({}))
+    }
+
+    /// Read the Pi session ID Rex selected and trusted. The fallback in
+    /// rexurrect builds its own fixed command; it never saves Rex's argv
+    /// or environment. Older Rex versions may not expose resume records.
+    pub fn pi_session_id(&self, session_id: &str, block_id: &str) -> Option<String> {
+        #[derive(serde::Deserialize)]
+        struct Record {
+            #[serde(default)]
+            chosen: bool,
+            #[serde(default)]
+            trusted: bool,
+            program: String,
+            command: Option<Vec<String>>,
+        }
+
+        #[derive(serde::Deserialize)]
+        struct Records {
+            records: Option<Vec<Record>>,
+        }
+
+        let records: Records = self
+            .block_method(session_id, block_id, "program_resume_records", json!({}))
+            .ok()?;
+        records.records?.into_iter().find_map(|record| {
+            let [_, flag, id] = <[String; 3]>::try_from(record.command?).ok()?;
+            (record.chosen && record.trusted && record.program == "pi" && flag == "--session")
+                .then_some(id)
+        })
     }
 
     /// The terminal `format` method: the block's scrollback and screen.

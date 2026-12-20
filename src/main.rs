@@ -22,6 +22,7 @@ mod log;
 mod process;
 mod programs;
 mod recorder;
+mod replay;
 mod report;
 mod restore;
 mod resume;
@@ -66,6 +67,7 @@ fn main() -> ExitCode {
             logging_failure("auto-restore", auto_restore::run(&options))
         }
         Command::Report(options) => report::run(&options),
+        Command::Replay => logging_failure("replay", replay::run()),
         Command::Setup(options) => setup::run(&options),
         Command::Help => {
             print!("{}", cli::USAGE);

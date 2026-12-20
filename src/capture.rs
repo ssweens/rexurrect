@@ -448,6 +448,11 @@ impl Capture<'_> {
                 .read(block_id)?
                 .filter(|reported| reported.program == definition.name)
                 .map(|reported| reported.state)
+                .or_else(|| {
+                    (definition.name == "pi")
+                        .then(|| self.rex.pi_session_id(&self.session.session_id, block_id))
+                        .flatten()
+                })
                 .filter(|state| kind.accepts(state)),
         };
         // Read after the program: a record written as it started is older,

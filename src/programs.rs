@@ -11,7 +11,8 @@
 //!   `Session.vim`, as tmux-resurrect's `session` strategy does;
 //! - Claude Code, which reports its agent conversation's ID from a
 //!   `SessionStart` hook (see `report`);
-//! - Codex, which reports its thread's ID from a `SessionStart` hook too.
+//! - Codex, which reports its thread's ID from a `SessionStart` hook too;
+//! - Pi, whose trusted session ID is captured from Rex's native resume record.
 //!
 //! A program goes by the names Rex gives its process and, when it's an
 //! interpreter's script (an npm-installed agent runs as `node`), by its
@@ -202,6 +203,15 @@ impl Default for Programs {
                     requires_file: None,
                     hook: Some(Hook::Codex),
                     fallback: Fallback::Command,
+                },
+                ProgramDefinition {
+                    name: "pi".to_string(),
+                    matches: vec!["pi".to_string()],
+                    state: StateKind::Id,
+                    resume: format!("pi --session {STATE_PLACEHOLDER}"),
+                    requires_file: None,
+                    hook: None,
+                    fallback: Fallback::None,
                 },
             ],
         }
@@ -439,6 +449,19 @@ mod tests {
     }
 
     #[test]
+    fn pi_resumes_the_saved_session_but_never_falls_back_to_running_its_old_command() {
+        let dir = Dir::new("pi");
+        let pi = builtin("pi");
+        let id = "019a3c2b-1d4e-7f60-9a0f-3c2b1d4e5f60";
+        assert_eq!(
+            pi.resume_command(&dir.0, Some(id)),
+            Some(format!("pi --session {id}"))
+        );
+        assert_eq!(pi.resume_command(&dir.0, None), None);
+        assert_eq!(pi.fallback, Fallback::None);
+    }
+
+    #[test]
     fn an_id_is_letters_digits_and_a_few_marks_and_never_an_option() {
         for id in ["abc", "0b9e1f2a-61c4", "thread_1.2:3", "A"] {
             assert!(StateKind::Id.accepts(id), "{id}");
@@ -516,7 +539,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             programs.names().collect::<Vec<_>>(),
-            ["myvim", "nvim", "claude", "codex"]
+            ["myvim", "nvim", "claude", "codex", "pi"]
         );
         let myvim = programs.get("myvim").unwrap();
         assert_eq!(myvim.state, StateKind::None);

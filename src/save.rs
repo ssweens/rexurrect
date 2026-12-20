@@ -59,7 +59,7 @@ pub enum Saved {
 /// from the latest snapshot (ADR-0008), it neither restores nor saves: a
 /// restore would skip Rex's copy, and a save replace the latest snapshot
 /// with it, without its scrollback or programs. Auto-restore at the
-/// server's start, or `restore --force`, replaces it first.
+/// server's start preserves it first, or `restore --force` replaces it.
 ///
 /// Holds the restore lock throughout: a save that finds a restore running
 /// waits for it rather than saving a half-restored server.
@@ -76,11 +76,10 @@ pub fn run() -> Result<ExitCode> {
         && restore::holds_carried_over_session(&rex, &state, &server, &config.exclude_sessions)?
     {
         return Err(Error::new(
-            "this server instance holds sessions Rex carried over when it started, without their \
-             scrollback or programs, which rexurrect hasn't replaced yet, so nothing was \
-             saved and the latest snapshot is unchanged. To replace them with the latest \
-             snapshot's sessions, run `rexurrect restore --force`, or let auto-restore do it \
-             at the next server start",
+            "this server instance holds sessions Rex carried over and rexurrect hasn't marked \
+             as restored. Nothing was saved and the latest snapshot is unchanged. Let the \
+             auto-restore hook preserve them at the next server start, or run \
+             `rexurrect restore --force` to close and replace them now",
         ));
     }
     let mut status = ExitCode::SUCCESS;

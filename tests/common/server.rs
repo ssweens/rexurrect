@@ -64,6 +64,12 @@ impl<'a> ServerBuilder<'a> {
         }
     }
 
+    /// Reuse the socket and state of a stopped fixture server.
+    pub fn reuse_dir(mut self, dir: &Path) -> Self {
+        self.dir = dir.to_path_buf();
+        self
+    }
+
     /// The server's init.lua (empty by default, so the user's never runs).
     pub fn init_lua(mut self, lua: impl Into<String>) -> Self {
         self.init_lua = lua.into();

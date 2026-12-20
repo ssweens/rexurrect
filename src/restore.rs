@@ -40,6 +40,8 @@ pub struct RestoreOptions {
     /// Replace each saved session's live session instead of skipping it
     /// (ADR-0008): create the saved session, then close the live one.
     pub force: bool,
+    /// At server startup, keep Rex's carried-over sessions and their programs.
+    pub preserve_carried_over: bool,
     /// The block this restore runs in (`REX_BLOCK`). With `force`, the
     /// session holding it is closed last, once the restore has finished.
     pub own_block: Option<String>,
@@ -88,6 +90,8 @@ pub enum Outcome {
         label: String,
         live_session_id: String,
     },
+    /// Rex owns this restored session, including native program resume.
+    Preserved { label: String, session_id: String },
     /// A session of its lineage is already live.
     Skipped {
         label: String,
@@ -182,6 +186,13 @@ impl RestoreReport {
         })
     }
 
+    /// If Rex already restored a session, the app didn't need to open a blank one.
+    pub fn preserved_a_session(&self) -> bool {
+        self.outcomes
+            .iter()
+            .any(|outcome| matches!(outcome, Outcome::Preserved { .. }))
+    }
+
     /// Whether restore skipped a session Rex carried over. Rex's copy is
     /// still live, without its scrollback or programs, so such a restore
     /// doesn't count as restoring the server instance: a save after it
@@ -264,6 +275,9 @@ impl RestoreReport {
                     label,
                     live_session_id,
                 } => writeln!(out, "would replace  {label}  (live as {live_session_id})")?,
+                Outcome::Preserved { label, session_id } => {
+                    writeln!(out, "preserved {label}  {session_id}  (restored by Rex)")?
+                }
                 Outcome::Skipped {
                     label,
                     carried_over: true,
@@ -291,8 +305,12 @@ impl RestoreReport {
                 Outcome::Failed { label, error, .. } => writeln!(out, "failed   {label}: {error}")?,
             }
         }
-        let skipped =
-            self.count(|o| matches!(o, Outcome::Skipped { .. } | Outcome::Excluded { .. }));
+        let skipped = self.count(|o| {
+            matches!(
+                o,
+                Outcome::Skipped { .. } | Outcome::Excluded { .. } | Outcome::Preserved { .. }
+            )
+        });
         if self.dry_run {
             return writeln!(
                 out,
@@ -557,6 +575,17 @@ fn restore_sessions(
         let replacing = match live_session.map(|s| &s.session_id) {
             None => None,
             Some(live_session_id) if options.force => Some(live_session_id.clone()),
+            Some(live_session_id)
+                if options.preserve_carried_over
+                    && taken_in_an_earlier_instance(&snapshot, server) =>
+            {
+                // Keep the live session even if its layout changed since the save.
+                report.outcomes.push(Outcome::Preserved {
+                    label,
+                    session_id: live_session_id.clone(),
+                });
+                continue;
+            }
             Some(live_session_id) => {
                 report.outcomes.push(Outcome::Skipped {
                     label,

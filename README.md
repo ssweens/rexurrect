@@ -14,7 +14,32 @@ needs nothing else at runtime.
 > back with it resumed. Autosave runs `save` every 15 minutes, and auto-restore runs `restore`
 > when the Rex server starts.
 
-## Install
+## Install this fork on macOS
+
+This fork starts from upstream [v0.6.0](https://github.com/cemcatik/rexurrect/tree/85b66a183949d2d7516a815d3a8d3fe52c69610e).
+Build from this checkout, not from the upstream Homebrew tap or installer:
+
+```sh
+cargo install --locked --path .
+"$HOME/.cargo/bin/rexurrect" setup --interval 1
+```
+
+Run setup from a Rex block. Add its generated hook to Rex's `init.lua`, replacing any old
+rexurrect hook. Add the following to `~/.zshrc`, replacing any old source line:
+
+```zsh
+export REXURRECT_BIN="$HOME/.cargo/bin/rexurrect"
+source /absolute/path/to/this/checkout/rexurrect.plugin.zsh
+```
+
+Open a new Rex shell, run `"$REXURRECT_BIN" save`, and check `"$REXURRECT_BIN" list`.
+For native Claude Code resume, install Rex's own hook with `rex skill setup --agent claude`.
+Pi 1.10.0 reports to Rex without an extra hook. In either agent's block, run
+`rex block call -b "$REX_BLOCK" program_resume_records` to check for a chosen, trusted
+record before relying on native resume. Custom Pi session or agent directories may need
+a [Rex trust rule](https://www.superlogical.com/rex/docs/customize/resume-rules).
+
+### Upstream installation (does not install this fork)
 
 Prebuilt binaries are for macOS, on Apple Silicon and Intel, and for Linux, on x86-64 and ARM64
 (static, so they run on any distribution). Pick one way to install.
@@ -215,33 +240,40 @@ have. Kill the live one first, or use `--force`, if that's what you want.
 
 ### Sessions Rex carries over
 
-Newer Rex builds bring a server's sessions back by themselves when it starts, with their windows
-and layouts but without their scrollback or the programs that ran in them. rexurrect would see
-each as still live and skip it, so it **replaces** them instead: it creates the saved session
-from the snapshot, exactly as any restore does (scrollback, resumed programs and all), and only
-then closes Rex's copy. If creating it fails, Rex's copy stays. Replaced sessions get new
-session and block IDs, as every restored session does. See
-[ADR-0008](docs/adr/0008-replace-sessions-rex-carried-over.md).
+Rex restores its own sessions, including their IDs and layout. It also resumes programs with
+trusted resume records. This fork keeps those sessions and lets Rex own Pi and Claude Code
+resume. It only recreates sessions that Rex did not bring back.
 
-- **Auto-restore** replaces them at the server's start, with no setting: the copies you see in
-  the Rex app for the first few seconds are closed then, so anything you type into one before
-  that is lost. On a `rex config reload` it never replaces anything.
-- **`restore --force`** does the same by hand, for every saved session that's live, whether Rex
-  brought it back or not. It combines with `--snapshot`, `--session` (only that label's sessions
-  are replaced) and `--dry-run` (it prints `would replace` lines and changes nothing). It prints
-  `replaced  <label>  <new session>  (closed <old session>)` for each. Run from inside a session
-  it replaces, it closes that one last, once everything else is done and its report is in
-  `rexurrect.log`: the terminal you ran it in then disappears.
-- **A plain `restore`** still skips them, and says so: `skipped  <label>  (carried over by Rex;
-  --force replaces it)`. It doesn't count as restoring the server, so the next save doesn't
-  either (next point).
-- **`save`** on a freshly started server that still holds Rex's copies saves nothing: it leaves
-  `latest.json` alone, exits non-zero and logs that the sessions need replacing, so an autosave
-  never replaces your latest snapshot with copies that have lost their scrollback. Autosaves pause
-  that way, logging each time, until auto-restore or `restore --force` has replaced them.
+- **Auto-restore** reports carried-over sessions as `preserved`. The zsh plugin uses the
+  original block ID to replay its saved output above the new prompt. It offers the last
+  command without executing it. It does not write to a running
+  Pi or Claude Code interface. If a carried-over shell doesn't source the plugin, it doesn't
+  get scrollback replay. A config reload doesn't replay scrollback in already-open shells.
+- **`restore --force`** explicitly closes and recreates live sessions with new IDs. Don't use
+  it to restore scrollback while keeping agents that Rex already resumed. Add `--dry-run`
+  to see what it would replace without changing anything.
+- **A plain `restore`** skips sessions already live. Without the startup hook, `save` won't
+  overwrite the last snapshot of carried-over sessions until they have been restored.
 
-rexurrect knows Rex's copy of a session by its blocks: Rex keeps their IDs, so a live block
-that's in a snapshot taken before the server started can only have been carried over by Rex.
+If Rexurrect has to create a missing Pi block, it can offer `pi --session <id>` from the
+chosen, trusted Rex record captured in the snapshot. It doesn't run it by default. That
+fallback, like other recreated blocks, uses Rexurrect's `auto_resume` settings.
+
+#### Crash recovery limits
+
+- **Snapshot interval.** Autosave samples Rex; it does not continuously log output. A crash
+  loses output after the last successful capture of that block. `--interval 1` schedules
+  saves every minute, but a failed save, a sleeping Mac, or a stopped Rex server can leave
+  an older usable snapshot. Run `rexurrect list` to see saved timestamps and check
+  `rexurrect.log` in the state directory for failures. Installing this after a crash can't
+  recover output that wasn't already saved.
+- **What one capture includes.** Rexurrect requests each block's formatted terminal output
+  in one Rex RPC. Rex rejects responses above 1 MiB, including JSON escaping and VT styling.
+  Rexurrect then saves that block without any scrollback; it doesn't keep a partial tail.
+  Other blocks still save. A full-screen program on the alternate screen is also skipped:
+  the visible buffer is the app's drawing, not the main shell's history. Programs such as
+  Claude Code that draw on the main screen are skipped by `no_scrollback` instead. Native
+  agent conversation resume is separate from both of these scrollback limits.
 
 A block that can't come back as it was still comes back as a shell, so the layout around it
 stays intact. A block whose directory no longer exists opens in your home directory. A command
@@ -940,11 +972,10 @@ The server runs `init.lua` when it starts, and again on every `rex config reload
 `rexurrect auto-restore`, which returns at once, because the server can't answer anything
 until `init.lua` has finished, and carries on in the background:
 
-- It waits for the server to be ready, then restores the latest snapshot into it the way
-  `restore` does. At the server's start, saved sessions that are live (the ones Rex carried
-  over, without their scrollback or programs) are replaced, as `restore --force` replaces them
-  (see [Sessions Rex carries over](#sessions-rex-carries-over)). On a config
-  reload they're skipped, so nothing is duplicated.
+- It waits for the server to be ready, then recreates missing sessions from the latest
+  snapshot. It preserves [sessions Rex carried over](#sessions-rex-carries-over) at startup
+  and skips live sessions on config reload. The zsh plugin replays saved output when the
+  shell starts, not on config reload.
 - It restores once per server instance. On a config reload, or on a server that `restore` or a
   `save` already restored into (see [Usage](#usage)), it restores nothing, so sessions you killed
   stay gone. Adding the line and running `rex config reload` restores into the running server
@@ -954,7 +985,7 @@ until `init.lua` has finished, and carries on in the background:
   process's command line, uses it only once the server there reports the right process ID, and
   then names it explicitly in every call. It runs the `rex` that the server itself runs.
 - It's silent. Its output is discarded, and each run adds one line to `rexurrect.log` saying
-  which server it restored into and what it created, replaced and skipped, and the app session
+  which server it restored into and what it created, preserved and skipped, and the app session
   it closed (next point), that there was nothing to do, or why it gave up, plus a line for each
   failure.
   A run that created sessions adds its line once it stops looking for the app session, up to
@@ -964,7 +995,7 @@ until `init.lua` has finished, and carries on in the background:
   server's own log too.
 - The Rex app creates a session of its own when it finds the server with no sessions, even
   while auto-restore is creating yours, so every restart would leave this app session, untouched,
-  beside them. Once auto-restore has created sessions, it closes that app session: it looks for 30
+  beside them. If auto-restore created sessions and didn't preserve any, it looks for 30
   seconds after restoring, and closes the first live session it finds that restore didn't
   create and that's untouched (see [Usage](#usage)), the earliest if there are several
   (`app_session_watch` in the [config file](#settings) sets how long it looks). It

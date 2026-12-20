@@ -79,9 +79,8 @@ pub fn assert_explains_backing_out(out: &RunOutput) {
     }
 }
 
-/// Where the README says how to get and load the recorder, which `setup`
-/// points to when there's no recorder beside the binary.
-pub const RECORDER_DOCS: &str = "https://github.com/cemcatik/rexurrect#the-zsh-recorder";
+/// The checkout instructions shown when the plugin isn't beside the binary.
+pub const RECORDER_DOCS: &str = "from this checkout in ~/.zshrc";
 
 /// What `auto-restore --print-hook` prints in `env`, which `setup` prints
 /// too.

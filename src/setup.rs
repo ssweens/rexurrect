@@ -35,7 +35,7 @@ mkdir -p ~/.config/rex && {program} auto-restore --print-hook >> ~/.config/rex/i
             let dir = recorder.parent().expect("the recorder is in a directory");
             println!(
                 "
-2. The zsh recorder: add this line to ~/.zshrc, then open new shells.
+2. The zsh recorder and scrollback replay: add this line to ~/.zshrc, then open new shells.
 
 source {recorder}
 
@@ -49,16 +49,13 @@ ln -s {dir} \"${{ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}}/plugins/rexurrect\"",
         }
         None => println!(
             "
-2. The zsh recorder: there's no copy installed beside rexurrect. See
-   {RECORDER_DOCS}
-   for how to get it and load it from ~/.zshrc."
+2. The zsh recorder and scrollback replay: source rexurrect.plugin.zsh
+   from this checkout in ~/.zshrc. Make sure the built rexurrect is on your
+   shell's PATH, or set REXURRECT_BIN to its absolute path."
         ),
     }
     Ok(ExitCode::SUCCESS)
 }
-
-/// Where the README says how to get the recorder and load it.
-const RECORDER_DOCS: &str = "https://github.com/cemcatik/rexurrect#the-zsh-recorder";
 
 /// The recorder installed beside `program`, if there is one:
 /// `share/rexurrect/` next to the `bin` directory `program` is in, where

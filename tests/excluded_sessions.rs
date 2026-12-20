@@ -39,7 +39,7 @@ fn an_excluded_session_is_neither_saved_nor_restored() {
 }
 
 /// The sessions were saved before they were excluded, so the latest
-/// snapshot still holds them. Auto-restore at server start replaces the
+/// snapshot still holds them. Auto-restore at server start preserves the
 /// others Rex carried over, leaves the excluded one live as it is, and
 /// counts the instance as restored, so saves carry on.
 #[test]
@@ -66,11 +66,11 @@ fn auto_restore_leaves_an_excluded_carried_over_session_alone() {
         "{entry}"
     );
     assert!(
-        entry.contains("restore: 0 created, 1 replaced, 1 skipped, 0 failed"),
+        entry.contains("restore: 0 created, 0 replaced, 2 skipped, 0 failed"),
         "{entry}"
     );
     assert_eq!(server.session_ids_labelled("zz-tool"), [tool.id]);
-    assert_ne!(server.the_session_labelled("zz-mine"), mine.id);
+    assert_eq!(server.the_session_labelled("zz-mine"), mine.id);
     let saved = env
         .rexurrect(&server)
         .arg("save")

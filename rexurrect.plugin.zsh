@@ -161,6 +161,16 @@ _rexurrect_write() {
     return 0  # a nested shell: the block's outermost shell records
   fi
   export _REXURRECT_RECORDER="$$ $REX_BLOCK"
+  # Rex keeps the block ID on restart. Replay before the first prompt, once
+  # per shell tree. New blocks have no matching snapshot entry.
+  local replayer=${REXURRECT_BIN:-${commands[rexurrect]}}
+  if [[ -o interactive && -t 1 && -x $replayer && ${_REXURRECT_REPLAY_BLOCK:-} != $REX_BLOCK ]]; then
+    export _REXURRECT_REPLAY_BLOCK=$REX_BLOCK
+    local last
+    if last=$(command "$replayer" replay) && [[ -n $last ]]; then
+      print -z -- "$last"
+    fi
+  fi
   # Builtin mkdir/mv, so recording a command never forks.
   zmodload -F zsh/files b:zf_mkdir b:zf_mv 2>/dev/null
   autoload -Uz add-zsh-hook

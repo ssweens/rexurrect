@@ -132,7 +132,7 @@ impl ScrollbackStore {
     /// it (`relative`, relative to the state directory), if the file is
     /// still there. A recorded path that would reach outside the state
     /// directory counts as none.
-    fn file(&self, relative: &Path) -> Option<PathBuf> {
+    pub fn file(&self, relative: &Path) -> Option<PathBuf> {
         let inside = relative
             .components()
             .all(|c| matches!(c, Component::Normal(_)));

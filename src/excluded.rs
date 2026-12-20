@@ -28,6 +28,10 @@ impl ExcludedSessions {
         &self.patterns
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.patterns.is_empty()
+    }
+
     /// Whether a session labelled `label` is excluded.
     pub fn contains(&self, label: &str) -> bool {
         self.patterns.iter().any(|pattern| matches(pattern, label))

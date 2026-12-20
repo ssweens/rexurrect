@@ -17,6 +17,7 @@ use crate::scheduler::Interval;
 
 pub enum Command {
     Save,
+    Replay,
     Restore(RestoreOptions),
     List,
     Autosave(AutosaveCommand),
@@ -40,7 +41,7 @@ impl Command {
             Command::Autosave(AutosaveCommand::Uninstall) => Some("autosave uninstall"),
             Command::AutoRestore(_) => Some("auto-restore"),
             Command::Setup(_) => Some("setup"),
-            Command::Report(_) | Command::Help | Command::Version => None,
+            Command::Report(_) | Command::Replay | Command::Help | Command::Version => None,
         }
     }
 }
@@ -54,6 +55,7 @@ Commands:
   save      Save every session on the Rex server to a new snapshot
   restore   Recreate the latest snapshot's sessions that aren't live
   list      List the snapshots, newest first, with their session labels
+  replay    For zsh startup: replay this carried-over block's saved output
   autosave install
             Run `save` every 15 minutes in the background (a launchd agent)
   autosave uninstall
@@ -142,6 +144,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, UsageE
     };
     match command.as_str() {
         "save" => no_options(&mut args, "save").map(|()| Command::Save),
+        "replay" => no_options(&mut args, "replay").map(|()| Command::Replay),
         "restore" => parse_restore(&mut args).map(Command::Restore),
         "list" => no_options(&mut args, "list").map(|()| Command::List),
         "autosave" => parse_autosave(&mut args).map(Command::Autosave),
