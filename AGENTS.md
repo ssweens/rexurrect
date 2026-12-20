@@ -4,7 +4,7 @@
 
 ### Issue tracker
 
-Issues live in GitHub Issues for `cemcatik/rexurrect`, managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
+Issues for this fork live in GitHub Issues for `ssweens/rexurrect`, managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 

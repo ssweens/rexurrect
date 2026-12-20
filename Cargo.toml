@@ -6,8 +6,7 @@ edition = "2024"
 rust-version = "1.89"
 description = "Save Rex sessions and recreate them after the Rex server stops"
 license = "MIT"
-repository = "https://github.com/cemcatik/rexurrect"
-homepage = "https://github.com/cemcatik/rexurrect"
+repository = "https://github.com/ssweens/rexurrect"
 readme = "README.md"
 publish = false
 

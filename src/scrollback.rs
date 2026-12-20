@@ -11,10 +11,9 @@
 //!   screen itself, which is more reliable than guessing from the foreground
 //!   process: a block running `tail -f` keeps its scrollback, and one left
 //!   on the alternate screen by a killed program loses it.
-//! - A block whose scrollback Rex won't hand over because it's too large
-//!   (`too_large`: larger than Rex's limit on one response) is saved without
-//!   it, and save carries on (see [`SavedScrollback::TooLarge`]). Any other
-//!   failure to read scrollback fails the save.
+//! - Rex serves large captures as a blob, downloaded in bounded chunks.
+//!   Older servers that don't support chunking may return `too_large`; on
+//!   those servers only, save skips that block's scrollback.
 //!
 //! On disk, in the state directory:
 //! - `scrollback/<snapshot ID>/<block ID>.vt`: one directory per snapshot,
@@ -35,7 +34,7 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::account::Account;
 use crate::error::Result;
-use crate::rex::api::{FormatArgs, TerminalOptions, TerminalProcess};
+use crate::rex::api::{TerminalOptions, TerminalProcess};
 use crate::rex::{BlockRef, Rex, RexError};
 use crate::snapshot::SavedBlock;
 use crate::state::{self, StateDir};
@@ -74,10 +73,6 @@ impl NoScrollbackPrograms {
         })
     }
 }
-
-/// What the terminal `format` method's `extra_modes` prefix holds while the
-/// block is on the alternate screen (xterm's three ways to switch to it).
-const ALTERNATE_SCREEN: [&str; 3] = ["\x1b[?1049h", "\x1b[?1047h", "\x1b[?47h"];
 
 /// Every snapshot's scrollback.
 #[derive(Debug, Clone)]
@@ -222,33 +217,10 @@ impl SnapshotScrollback {
 /// the alternate screen or with nothing in it. The error stays Rex's, so
 /// the caller can tell a refusal as too large from other failures.
 fn terminal_scrollback(rex: &Rex, block: &BlockRef) -> Result<Option<String>, RexError> {
-    let (session_id, block_id) = (&block.session_id, &block.block_id);
-    let modes = rex.terminal_format(
-        session_id,
-        block_id,
-        &FormatArgs {
-            format: "vt",
-            extra_modes: true,
-            ..FormatArgs::default()
-        },
-    )?;
-    if ALTERNATE_SCREEN
-        .iter()
-        .any(|mode| modes.content.contains(mode))
-    {
+    if rex.terminal_on_alternate_screen(block)? {
         return Ok(None);
     }
-    let mut content = rex
-        .terminal_format(
-            session_id,
-            block_id,
-            &FormatArgs {
-                format: "vt",
-                unwrap: true,
-                ..FormatArgs::default()
-            },
-        )?
-        .content;
+    let mut content = rex.terminal_scrollback(block)?;
     if content.trim().is_empty() {
         return Ok(None);
     }

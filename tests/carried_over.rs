@@ -393,6 +393,66 @@ fn zsh_replays_the_last_snapshot_in_the_original_block_without_running_the_last_
     assert!(!capture.contains("zz-unsaved-output"), "{capture}");
 }
 
+#[test]
+fn zsh_replays_scrollback_larger_than_one_rex_reply_without_gaps() {
+    let env = TestEnv::with_recorder();
+    let hook = printed_hook(&env);
+    let start = || {
+        env.server()
+            .init_lua(&hook)
+            .env("REXURRECT_BIN", common::rexurrect::bin())
+    };
+    let server = start().start();
+    let fixture = server.create_session("zz-pages", &[window(shell(env.mkdir("pages")))]);
+    let block = fixture.block_ids()[0];
+    server.wait_for_empty_prompt(&fixture.id, block);
+
+    // Escapes and multibyte characters make encoded JSON and UTF-8 byte
+    // offsets differ. Number every row to catch overlaps or lost bytes.
+    let text = "résumé界".repeat(6);
+    let generate = format!(
+        r#"awk 'BEGIN {{ for (i=1; i<=20000; i++) printf "\033[31mzz-page-%05d-{text}\033[0m\n", i }}'"#,
+        text = text,
+    );
+    server.run(&fixture.id, block, &generate);
+    let last = format!("zz-page-20000-{text}");
+    let before = server.wait_for_capture(&fixture.id, block, "the last numbered row", |c| {
+        c.lines().any(|line| line == last)
+    });
+    assert!(before.len() > 1024 * 1024);
+    env.save(&server).assert_success();
+
+    // Losing a continuation must not replace the usable snapshot.
+    let listed = env.listed(&server);
+    let stub = RexStub::new(&env).fail_when_all(
+        "block.method",
+        &[block, r#""method":"blob_read""#],
+        1,
+        "Error: capture blob vanished (status=404 code=not_found)",
+    );
+    let failed = run(&env, &server, &stub, &["save"]).assert_failure();
+    assert!(failed.stderr.contains("capture blob vanished"), "{failed}");
+    assert_eq!(env.listed(&server), listed);
+
+    let dir = server.dir().to_path_buf();
+    drop(server);
+    let restarted = start().reuse_dir(&dir).start();
+    let after = restarted.wait_for_capture(&fixture.id, block, "the last replayed row", |c| {
+        c.lines().any(|line| line == last)
+    });
+    let rows = after.lines().filter(|line| line.starts_with("zz-page-"));
+    for (i, row) in rows.enumerate() {
+        assert_eq!(row, format!("zz-page-{:05}-{text}", i + 1));
+    }
+    assert_eq!(
+        after
+            .lines()
+            .filter(|line| line.starts_with("zz-page-"))
+            .count(),
+        20_000
+    );
+}
+
 /// A `rex config reload` runs init.lua again, in a server the user may
 /// have been working in for hours: auto-restore never replaces then.
 #[test]

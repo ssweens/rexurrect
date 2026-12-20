@@ -35,7 +35,7 @@ use crate::settings;
 
 use api::{
     CreateSession, CreatedSession, FormatArgs, NewLayer, NewLayerResult, ServerStatus, SessionList,
-    SessionSummary, SessionView, TerminalFormat, TerminalProcess, TerminalPwd,
+    SessionSummary, SessionView, TerminalBlob, TerminalFormat, TerminalProcess, TerminalPwd,
 };
 
 /// The variable naming the Rex server to talk to. Rex sets it in every
@@ -199,10 +199,11 @@ impl RexError {
     /// Judged by the code, never by a size: Rex's documented limit
     /// (65,536 bytes) isn't the one it enforces (1 MiB).
     pub fn is_too_large(&self) -> bool {
-        match self {
-            RexError::Failed { message, .. } => error_code(message) == Some("too_large"),
-            _ => false,
-        }
+        self.has_code("too_large")
+    }
+
+    fn has_code(&self, code: &str) -> bool {
+        matches!(self, RexError::Failed { message, .. } if error_code(message) == Some(code))
     }
 }
 
@@ -465,8 +466,95 @@ impl Rex {
         })
     }
 
+    /// Read the active screen without formatting the scrollback first.
+    pub fn terminal_on_alternate_screen(&self, block: &BlockRef) -> Result<bool, RexError> {
+        #[derive(serde::Deserialize)]
+        struct Modes {
+            screen: String,
+        }
+        let (session, id) = (&block.session_id, &block.block_id);
+        match self.block_method::<Modes>(session, id, "modes", json!({})) {
+            Ok(modes) => Ok(modes.screen == "alternate"),
+            Err(e) if e.has_code("method_not_found") => {
+                let modes = self.terminal_format(
+                    session,
+                    id,
+                    &FormatArgs {
+                        format: "vt",
+                        extra_modes: true,
+                        max_bytes: Some(4096),
+                        ..FormatArgs::default()
+                    },
+                )?;
+                Ok(["\x1b[?1049h", "\x1b[?1047h", "\x1b[?47h"]
+                    .iter()
+                    .any(|mode| modes.content.contains(mode)))
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Read the formatted scrollback. Rex caps a single JSON reply, so hold
+    /// on to the blob ID from the initial capture as we fetch the rest.
+    pub fn terminal_scrollback(&self, block: &BlockRef) -> Result<String, RexError> {
+        const MAX_BYTES: usize = 960 * 1024; // Rex's limit for an encoded chunk.
+        let (session, block_id) = (&block.session_id, &block.block_id);
+        let TerminalFormat {
+            mut content,
+            id,
+            total,
+        } = self.terminal_format(
+            session,
+            block_id,
+            &FormatArgs {
+                format: "vt",
+                unwrap: true,
+                max_bytes: Some(MAX_BYTES),
+                ..FormatArgs::default()
+            },
+        )?;
+        let Some(id) = id else { return Ok(content) };
+        let invalid_blob = || RexError::UnexpectedOutput {
+            method: "com.superlogical.terminal.blob_read".into(),
+            detail: "scrollback chunk does not match the original capture".into(),
+        };
+        let total = total
+            .filter(|&n| n > content.len() && id != 0)
+            .ok_or_else(invalid_blob)?;
+        content
+            .try_reserve_exact(total - content.len())
+            .map_err(|e| RexError::UnexpectedOutput {
+                method: "com.superlogical.terminal.format".into(),
+                detail: format!("cannot reserve {total} bytes for scrollback: {e}"),
+            })?;
+        loop {
+            let part: TerminalBlob = self.block_method(
+                session,
+                block_id,
+                "blob_read",
+                json!({ "id": id, "offset": content.len(), "max_bytes": MAX_BYTES }),
+            )?;
+            let end = content
+                .len()
+                .checked_add(part.data.len())
+                .ok_or_else(invalid_blob)?;
+            if part.id != id
+                || part.total != total
+                || part.data.is_empty()
+                || end > total
+                || part.eof != (end == total)
+            {
+                return Err(invalid_blob());
+            }
+            content.push_str(&part.data);
+            if part.eof {
+                return Ok(content);
+            }
+        }
+    }
+
     /// The terminal `format` method: the block's scrollback and screen.
-    pub fn terminal_format(
+    fn terminal_format(
         &self,
         session_id: &str,
         block_id: &str,

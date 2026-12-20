@@ -418,12 +418,25 @@ pub struct FormatArgs {
     /// screen). Only has an effect with `format: "vt"`.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub extra_modes: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_bytes: Option<usize>,
 }
 
 /// The terminal `format` method. CRLF line endings, no final newline.
 #[derive(Debug, Deserialize)]
 pub struct TerminalFormat {
     pub content: String,
+    /// Absent when `content` is complete, including on older servers.
+    pub id: Option<u64>,
+    pub total: Option<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TerminalBlob {
+    pub data: String,
+    pub id: u64,
+    pub total: usize,
+    pub eof: bool,
 }
 
 // ---- session.create --------------------------------------------------------

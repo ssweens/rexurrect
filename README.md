@@ -267,13 +267,12 @@ fallback, like other recreated blocks, uses Rexurrect's `auto_resume` settings.
   an older usable snapshot. Run `rexurrect list` to see saved timestamps and check
   `rexurrect.log` in the state directory for failures. Installing this after a crash can't
   recover output that wasn't already saved.
-- **What one capture includes.** Rexurrect requests each block's formatted terminal output
-  in one Rex RPC. Rex rejects responses above 1 MiB, including JSON escaping and VT styling.
-  Rexurrect then saves that block without any scrollback; it doesn't keep a partial tail.
-  Other blocks still save. A full-screen program on the alternate screen is also skipped:
-  the visible buffer is the app's drawing, not the main shell's history. Programs such as
-  Claude Code that draw on the main screen are skipped by `no_scrollback` instead. Native
-  agent conversation resume is separate from both of these scrollback limits.
+- **What Rex still holds.** Rexurrect reads the full scrollback buffer in chunks, so Rex's
+  1 MiB response limit does not cap a snapshot. Output Rex has already dropped from its
+  terminal buffer cannot be recovered. A full-screen program on the alternate screen is
+  skipped: the visible buffer is the app's drawing, not the main shell's history. Programs
+  such as Claude Code that draw on the main screen are skipped by `no_scrollback` instead.
+  Native agent conversation resume is separate from scrollback capture.
 
 A block that can't come back as it was still comes back as a shell, so the layout around it
 stays intact. A block whose directory no longer exists opens in your home directory. A command
@@ -307,12 +306,10 @@ no_scrollback = ["claude", "aider"]
 
 Autosave reads the same file, so it uses the new list from its next run.
 
-A block whose scrollback is too large for Rex to hand over (Rex caps one response at 1 MB, which a
-few thousand lines of coloured output can fill) is saved without it, and the save carries on: it
-comes back in its directory with its command typed, but nothing above the prompt. The first
-save to find a block's scrollback too large adds a line to `rexurrect.log` naming its session
-and block; later saves don't repeat it while it stays too large. Clearing the block's scrollback
-(Cmd-K) lets the next save keep it again.
+Rex 1.0.1 can serve large scrollback captures in chunks. Rexurrect reads each chunk from the
+same capture and saves all the output Rex still holds. If an older Rex server doesn't support
+chunking and refuses a capture as too large, the block is saved without scrollback. The log
+names the affected block. Rexurrect never publishes a partially read capture.
 
 Without the recorder (you don't use zsh, or skipped that step), or in a block whose shell
 started before you loaded it, rexurrect falls back to the program running in the block at save
