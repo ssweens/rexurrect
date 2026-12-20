@@ -5,14 +5,23 @@
 //! be printing. A save in that window, whichever process restored, saves
 //! such a block as restore created it.
 //!
-//! How a test tells: a block's scrollback shows the `Last login:` banner of
-//! each server its shell started on. One saved as restore created it, and
-//! then restored, shows two: its first shell's and its latest one's. One
-//! read while its shell started on a server in between shows three.
+//! The fixture prints a distinct marker as each server's shells start.
+//! After another restore, the capture must contain the first and last
+//! markers, but not the intermediate one.
 
 mod common;
 
 use common::*;
+
+fn startup_env() -> TestEnv {
+    TestEnv::builder()
+        .zshrc_line(r#"print -r -- "$RXT_STARTUP_MARKER"; sleep 3"#)
+        .build()
+}
+
+fn start(env: &TestEnv, marker: &str) -> Server {
+    env.server().env("RXT_STARTUP_MARKER", marker).start()
+}
 
 /// Saves zz-proj, two blocks side by side, on a server that then stops. The
 /// first block's last command is `make test`; the second has none, and
@@ -21,7 +30,7 @@ use common::*;
 fn saved_on_an_earlier_server(env: &TestEnv) -> Layout {
     let [proj, other] = ["proj", "other"].map(|name| env.mkdir(name));
     let layout = hsplit(0.7, shell(&proj), shell(&other));
-    let before = env.start_server();
+    let before = start(env, "zz-startup-original");
     let fixture = before.create_session("zz-proj", &[window(layout.clone())]);
     before.wait_for_pwds(&fixture);
     let [typed, idle] = [0, 1].map(|i| fixture.block_ids()[i]);
@@ -38,13 +47,18 @@ fn saved_on_an_earlier_server(env: &TestEnv) -> Layout {
 /// its slow startup.
 fn wait_for_slow_startup(server: &Server) {
     let restored = server.the_session_labelled("zz-proj");
-    server.wait_for_foreground(&restored, &server.block_ids(&restored)[1], "sleep");
+    let blocks = server.block_ids(&restored);
+    let block = &blocks[1];
+    server.wait_for_capture(&restored, block, "intermediate startup marker", |c| {
+        c.lines().any(|line| line == "zz-startup-intermediate")
+    });
+    server.wait_for_foreground(&restored, block, "sleep");
 }
 
 /// Restores the latest snapshot into a new server, and checks zz-proj
 /// comes back as [`saved_on_an_earlier_server`] saved it.
 fn assert_restored_as_first_saved(env: &TestEnv, layout: &Layout) {
-    let server = env.start_server();
+    let server = start(env, "zz-startup-final");
     env.restore(&server);
     let restored = server.the_session_labelled("zz-proj");
     let blocks = server.block_ids(&restored);
@@ -52,10 +66,14 @@ fn assert_restored_as_first_saved(env: &TestEnv, layout: &Layout) {
     server.assert_empty_prompt(&restored, &blocks[1]);
     let capture = server.capture(&restored, &blocks[1]);
     assert!(capture.contains("\nzz-earlier"), "{capture}");
+    let markers: Vec<_> = capture
+        .lines()
+        .filter(|line| line.starts_with("zz-startup-"))
+        .collect();
     assert_eq!(
-        capture.matches("Last login:").count(),
-        2,
-        "only the first shell's banner and this one's:\n{capture}"
+        markers,
+        ["zz-startup-original", "zz-startup-final"],
+        "{capture}"
     );
     assert_eq!(server.window_shapes(&restored), [layout.expected_shape()]);
 }
@@ -63,10 +81,10 @@ fn assert_restored_as_first_saved(env: &TestEnv, layout: &Layout) {
 #[test]
 fn a_save_right_after_a_restore_in_another_process_saves_the_restored_blocks_as_restore_created_them()
  {
-    let env = TestEnv::builder().zshrc_line("sleep 3").build();
+    let env = startup_env();
     let layout = saved_on_an_earlier_server(&env);
     {
-        let server = env.start_server();
+        let server = start(&env, "zz-startup-intermediate");
         env.restore(&server);
         wait_for_slow_startup(&server);
         env.save(&server);
@@ -80,10 +98,10 @@ fn a_save_right_after_a_restore_in_another_process_saves_the_restored_blocks_as_
 #[test]
 fn a_save_in_the_startup_window_saves_a_session_whose_blocks_restore_couldnt_match_as_it_was_saved()
 {
-    let env = TestEnv::builder().zshrc_line("sleep 3").build();
+    let env = startup_env();
     let layout = saved_on_an_earlier_server(&env);
     {
-        let server = env.start_server();
+        let server = start(&env, "zz-startup-intermediate");
         // session.create creates zz-proj as asked, but answers with no block IDs.
         let stub = RexStub::new(&env).rewrite_when(
             "session.create",
@@ -107,10 +125,10 @@ fn a_save_in_the_startup_window_saves_a_session_whose_blocks_restore_couldnt_mat
 /// the restored blocks' scrollback from it.
 #[test]
 fn saves_keeping_one_snapshot_keep_the_scrollback_a_restore_in_its_startup_window_uses() {
-    let env = TestEnv::builder().zshrc_line("sleep 3").build();
+    let env = startup_env();
     let layout = saved_on_an_earlier_server(&env);
     {
-        let server = env.start_server();
+        let server = start(&env, "zz-startup-intermediate");
         env.restore(&server);
         wait_for_slow_startup(&server);
         env.write_config("keep = 1\n");
